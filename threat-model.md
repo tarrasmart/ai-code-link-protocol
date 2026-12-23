@@ -51,6 +51,7 @@ for content.
 | SSH private keys | Vault, keyset H | Never leave the phone; the user copies only the public key |
 | Git and deploy tokens | Vault, keyset G, under a key that needs the user's authentication for every use | Handed to one approved process at a time |
 | Link identity key (Ed25519) and Noise static key (X25519) | Vault, keyset L, or Android Keystore where supported | Private halves never leave the phone |
+| Two-factor setup keys | Vault, keyset T, opened with a strong biometric or the screen lock | Never leave the phone; only the codes are shown |
 | Agent sign-ins | The agent's own files in the workspace | The app never reads them. They are as safe as the workspace (section 5) |
 | Backups | A place the user picks | Encrypted with a passphrase if the user chooses |
 
@@ -230,7 +231,7 @@ Cloudflare compromised beyond the control-plane case above.
 - Each vault record is sealed with Tink AES-256-GCM, the record kind as associated data. The Tink keyset sits in the
   app's no-backup directory, encrypted by an AES-256-GCM key in Android Keystore (StrongBox when present, TEE
   otherwise). Keys are non-exportable.
-- Four keysets, so each class can be erased or rotated alone:
+- Five keysets, so each class can be erased or rotated alone:
   - S: project secrets and deploy variables. No unlock, so sessions start in the background.
   - H: SSH private keys. No unlock, so host sessions reconnect while the phone is locked. Every use still needs an
     approval or a user action.
@@ -240,6 +241,9 @@ Cloudflare compromised beyond the control-plane case above.
     strong biometric or device credential). The approval tap is that authentication. Where this key cannot be made,
     no token is stored; the app asks at each push or deploy and keeps the token in memory for that one operation.
     Enrolling a new biometric makes keyset G unreadable; the app says so and asks again.
+  - T: two-factor setup keys. Opened to show codes with a strong biometric or the screen lock (on Android 10, a
+    biometric only). Removing the screen lock makes it unreadable for good. Never in any backup and never sent over
+    Link.
 - On Android 13 and later with a TEE KeyMint of version 200 or higher, the Link identity and Noise keys are generated
   inside Keystore and never enter app memory.
 - Secrets never sit in plain files, preferences, logs, saved UI state or Android backups. Android backup carries plain
@@ -249,9 +253,11 @@ Cloudflare compromised beyond the control-plane case above.
   app lock, under FLAG_SECURE.
 - A keyset that cannot be opened never crashes the app. It starts empty and lists what must be entered again or
   restored from a backup.
-- Deleting workspace data crypto-erases all four keysets and their Keystore keys, then deletes the files. Keys go
+- Deleting workspace data crypto-erases all five keysets and their Keystore keys, then deletes the files. Keys go
   before files, and every step can run again after an interruption.
-- Backups use age v1 with scrypt and a random salt per backup, from the user's passphrase, which is never stored.
+- Backups use age v1 with scrypt and a random salt per backup, from the user's passphrase. The
+  passphrase is kept only when the user asks the app to remember it for a project's backups, sealed in keyset S on
+  the phone, and is forgotten on request.
 - Release builds are never debuggable and never profileable by the shell, so workspace programs cannot read the app's
   memory. The runtime and UI also clear the dumpable flag at start. CI checks the merged release manifest.
 - The app never uses custom cryptography.
@@ -461,11 +467,16 @@ Details are in [link-protocol.md](link-protocol.md). In short:
   commit, least-privilege tokens, Dependabot. Play App Signing, with a separate upload key kept offline.
 - **Native helpers.** Built in CI from pinned source. They ship in the signed app package, in the native library
   folder, and are 16 KB aligned.
-- **Play's code rule.** Only code that came from Play is executed natively: PRoot and helpers in the app package;
-  the base, Node, Python with `uv`, git and permissively licensed agents in Play on-demand modules. Vendor downloads
-  are interpreted packages only: no install scripts, no prebuilt native add-ons. `apt` installs only from the
-  Play-delivered set. Agents whose terms forbid redistribution run through hosts or Link. PRoot maps guest programs
-  instead of executing files from app data.
+- **Play's code rule.** What AI Code installs by itself comes from Play or is interpreted: PRoot and helpers in the
+  app package; the base, Node, Python with `uv`, git and permissively licensed agents in Play on-demand modules. Agent
+  installs from vendors are interpreted packages only, with install scripts off; an agent install in which a native
+  file appears is removed. `apt` installs only from the Play-delivered set. Agents whose terms forbid redistribution
+  run through hosts or Link. A project's own dependencies are the user's install: installed only when the user taps
+  Install dependencies, with the exact command and its source shown first, npm with install scripts off. The
+  Next.js, Expo, FastAPI and Flask templates download native packages from npm or PyPI when the user installs or
+  builds (the SWC compiler, Expo's build tools, compiled wheels such as pydantic-core and MarkupSafe); the React
+  (Vite), VitePress, Express and Node script templates download only JavaScript and WebAssembly. The app never
+  downloads or runs native code on its own. PRoot maps guest programs instead of executing files from app data.
 - **Workspace base.** Debian 13 arm64, built from a pinned snapshot with a fixed build date. A base manifest (archive
   and per-file SHA-256) is signed with an offline Ed25519 key. Its hash is pinned in the app. It is checked before
   extraction and at repair.
@@ -578,7 +589,8 @@ The design accepts these on purpose. Each is shown to the user where it matters.
 
 ## 6. Self-assessment
 
-The team runs its own red-team passes against these controls. This is a self-assessment, not an independent audit.
+The team attacks these controls itself, in repeated test passes. This is a self-assessment, not an independent
+assessment.
 
 ---
 
@@ -590,7 +602,7 @@ Send reports to **code@tarrasmart.com** with the subject tag "[security]". The c
 In scope: the Android app, `tarra-link`, the Worker API, recipes and their signatures, the base build, the website.
 
 Out of scope: vendor agents (report to the vendor), the Google, Cloudflare and GitHub platforms, social engineering,
-volume denial of service against free tiers, physical attacks, findings that need a rooted phone.
+volume denial of service against free tiers, physical attacks, reports that need a rooted phone.
 
 Please test only your own accounts and devices, avoid privacy violations, data loss and service disruption, keep any
 data you see to the minimum needed to show the problem, and give reasonable time to fix before you disclose. Targets:

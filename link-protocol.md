@@ -252,10 +252,10 @@ Every message one device sends another through a room is an envelope:
 | `answer` | Same fields |
 | `candidates` | `{ "session": "...", "candidates": [ ... ] }`. Used only for late VPN candidates; normal offers carry the full candidate set, no trickle |
 | `relay` | `{ "session": "...", "ticket": "<relay ticket>" }` (section 4) |
-| `bye` | `{ "session": "...", "reason": "closed" }`; `reason` is `closed` or `verify_failed` (rule 5) |
+| `bye` | `{ "session": "...", "reason": "closed" }`; `reason` is `closed`, `verify_failed` (rule 5) or `clock` (rule 6); a `clock` bye also carries `now`, the sender's time in Unix ms |
 | `noise` | `{ "msg": "<base64url Noise handshake message>" }`. In pairing rooms: the Noise XX handshake plus the secret confirmation (section 7) |
 | `attention` | `{ "session": "..." }`. A pointer only; the event itself is fetched over Link (10.3) |
-| `share_hello` | `{ "shareId": "...", "proof": "<HMAC of the invite secret>" }` (11.3) |
+| `share_hello` | `{ "shareId": "...", "proof": "<HMAC of the invite secret>", "binding": {...} }` (11.3; `binding` is the sender's current binding: the receiver keeps it as the sender's Noise key when it verifies under the identity key already pinned for that device, the grant's for a member, the invite's for the sharing device; otherwise it changes nothing) |
 
 Rules:
 
@@ -278,6 +278,11 @@ Rules:
    because the receiver cannot read the session of an altered envelope. The sender ends its pending offer to that
    device with a verify error. A side that refuses a decrypted offer or answer (fingerprint, or the checks in section 8)
    sends the same `bye` with that offer's `session`.
+6. An envelope from a listed sender whose only failed check is the time (`ts` more than 2 minutes from the receiver's
+   clock) is answered with `bye {"session": "", "reason": "clock", "now": <receiver time, Unix ms>}`, dated with the
+   refused envelope's own `ts` so the sender accepts it, at most once per sender in 10 s. The sender stops its pending
+   offer and tells the user how far apart the two clocks are; it never shifts its own clock. Stale copies, replays and
+   envelopes for another device get no `verify_failed` answer.
 
 ---
 
@@ -902,6 +907,7 @@ Codes that cross the wire between devices (in answers, `RESET` and `GOAWAY`):
 | Code | Meaning |
 |---|---|
 | `verify_failed` | Signature, binding, list or fingerprint check failed |
+| `clock` | The two devices' clocks differ by more than 2 minutes |
 | `not_listed` | Peer not in the device list and no live grant |
 | `version_unsupported` | No common major version |
 | `role_denied` | Action outside the share role |
